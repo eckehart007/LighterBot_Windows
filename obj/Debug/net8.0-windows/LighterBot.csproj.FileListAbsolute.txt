@@ -1,0 +1,16 @@
+C:\REPOD\SW\LighterBot_Windows\LighterBot_Windows\bin\Debug\net8.0-windows\LighterBot.exe
+C:\REPOD\SW\LighterBot_Windows\LighterBot_Windows\bin\Debug\net8.0-windows\LighterBot.deps.json
+C:\REPOD\SW\LighterBot_Windows\LighterBot_Windows\bin\Debug\net8.0-windows\LighterBot.runtimeconfig.json
+C:\REPOD\SW\LighterBot_Windows\LighterBot_Windows\bin\Debug\net8.0-windows\LighterBot.runtimeconfig.dev.json
+C:\REPOD\SW\LighterBot_Windows\LighterBot_Windows\bin\Debug\net8.0-windows\LighterBot.dll
+C:\REPOD\SW\LighterBot_Windows\LighterBot_Windows\bin\Debug\net8.0-windows\LighterBot.pdb
+C:\REPOD\SW\LighterBot_Windows\LighterBot_Windows\obj\Debug\net8.0-windows\LighterBot.GeneratedMSBuildEditorConfig.editorconfig
+C:\REPOD\SW\LighterBot_Windows\LighterBot_Windows\obj\Debug\net8.0-windows\LighterBot.AssemblyInfoInputs.cache
+C:\REPOD\SW\LighterBot_Windows\LighterBot_Windows\obj\Debug\net8.0-windows\LighterBot.AssemblyInfo.cs
+C:\REPOD\SW\LighterBot_Windows\LighterBot_Windows\obj\Debug\net8.0-windows\LighterBot.csproj.CoreCompileInputs.cache
+C:\REPOD\SW\LighterBot_Windows\LighterBot_Windows\obj\Debug\net8.0-windows\LighterBot.dll
+C:\REPOD\SW\LighterBot_Windows\LighterBot_Windows\obj\Debug\net8.0-windows\refint\LighterBot.dll
+C:\REPOD\SW\LighterBot_Windows\LighterBot_Windows\obj\Debug\net8.0-windows\LighterBot.pdb
+C:\REPOD\SW\LighterBot_Windows\LighterBot_Windows\obj\Debug\net8.0-windows\LighterBot.genruntimeconfig.cache
+C:\REPOD\SW\LighterBot_Windows\LighterBot_Windows\obj\Debug\net8.0-windows\ref\LighterBot.dll
+C:\REPOD\SW\LighterBot_Windows\LighterBot_Windows\obj\Debug\net8.0-windows\LighterBot.csproj.Up2Date
