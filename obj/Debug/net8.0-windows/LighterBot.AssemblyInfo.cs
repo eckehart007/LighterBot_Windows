@@ -14,7 +14,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("LighterBot")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+b2a3fac11b15167bb28d5a0505afd549ca1bf459")]
 [assembly: System.Reflection.AssemblyProductAttribute("LighterBot")]
 [assembly: System.Reflection.AssemblyTitleAttribute("LighterBot")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

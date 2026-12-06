@@ -14,3 +14,4 @@ C:\REPOD\SW\LighterBot_Windows\LighterBot_Windows\obj\Debug\net8.0-windows\Light
 C:\REPOD\SW\LighterBot_Windows\LighterBot_Windows\obj\Debug\net8.0-windows\LighterBot.genruntimeconfig.cache
 C:\REPOD\SW\LighterBot_Windows\LighterBot_Windows\obj\Debug\net8.0-windows\ref\LighterBot.dll
 C:\REPOD\SW\LighterBot_Windows\LighterBot_Windows\obj\Debug\net8.0-windows\LighterBot.csproj.Up2Date
+C:\REPOD\SW\LighterBot_Windows\LighterBot_Windows\obj\Debug\net8.0-windows\LighterBot.sourcelink.json
