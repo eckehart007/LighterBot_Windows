@@ -11,7 +11,7 @@ static class Program {
 }
 class MainForm:Form {
  readonly HttpClient http=new(){Timeout=TimeSpan.FromMinutes(30)};
- readonly TextBox url=new(){Text="http://127.0.0.1:8001",Width=260};
+ readonly TextBox url=new(){Text="http://5.222.25.71:8001",Width=260};
  readonly Label status=new(){AutoSize=true,Text="Disconnected"};
  readonly TabControl tabs=new(){Dock=DockStyle.Fill};
  readonly System.Windows.Forms.Timer timer=new(){Interval=5000};
@@ -27,8 +27,10 @@ class MainForm:Form {
  string latestStatus="";
  readonly ComboBox directionGroup=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=125};
  static string Direction(string m){foreach(var tf in new[]{"_3m","_5m","_15m"})if(m.EndsWith(tf))m=m.Substring(0,m.Length-tf.Length);if(m.EndsWith("_usa_session"))m=m.Substring(0,m.Length-12);return m.EndsWith("_long_only")?"long":m.EndsWith("_short_only")?"short":"both";}
+ static string WithoutTimeframe(string m){foreach(var tf in new[]{"_3m","_5m","_15m"})if(m.EndsWith(tf))return m.Substring(0,m.Length-tf.Length);return m;}
+ static readonly string[] RestoredModes={"profit_depth_long_only","profit_long_only","all_patterns_close_aggressive_depth_long_only_usa_session","all_patterns_close_depth_long_only_usa_session"};
  string SelectedGroup=>directionGroup.SelectedItem?.ToString()??"all";
- bool GroupMatches(string m){var g=SelectedGroup;if(new[]{"1m","3m","5m","15m"}.Contains(g)){var tf=new[]{"3m","5m","15m"}.FirstOrDefault(t=>m.EndsWith("_"+t))??"1m";return tf==g;}var session=m.EndsWith("_usa_session")?"usa":"continuous";if(g=="all"||g==session)return true;if(g.StartsWith("usa_")||g.StartsWith("continuous_")){var parts=g.Split('_');return session==parts[0]&&Direction(m)==parts[1];}return Direction(m)==g;}
+ bool GroupMatches(string m){var g=SelectedGroup;if(g=="restored")return RestoredModes.Contains(WithoutTimeframe(m));if(new[]{"1m","3m","5m","15m"}.Contains(g)){var tf=new[]{"3m","5m","15m"}.FirstOrDefault(t=>m.EndsWith("_"+t))??"1m";return tf==g;}var session=WithoutTimeframe(m).EndsWith("_usa_session")?"usa":"continuous";if(g=="all"||g==session)return true;if(g.StartsWith("usa_")||g.StartsWith("continuous_")){var parts=g.Split('_');return session==parts[0]&&Direction(m)==parts[1];}return Direction(m)==g;}
  string paperAccounts="[]";
  const int EM_GETFIRSTVISIBLELINE=0x00CE,EM_LINESCROLL=0x00B6;
  [DllImport("user32.dll",CharSet=CharSet.Auto)]
@@ -108,13 +110,13 @@ class MainForm:Form {
  static FlowLayoutPanel Bar()=>new(){Dock=DockStyle.Top,AutoSize=true,WrapContents=true,Padding=new Padding(5)};
  static Button Button(string text,Func<Task> action){var b=new Button(){Text=text,AutoSize=true}; b.Click+=async(s,e)=>{b.Enabled=false;try{await action();}catch(Exception ex){MessageBox.Show(ex.Message,"LighterBot");}finally{b.Enabled=true;}};return b;}
  void Page(string name,TextBox output,FlowLayoutPanel? bar=null){var t=new TabPage(name);t.Controls.Add(output);if(bar!=null)t.Controls.Add(bar);tabs.TabPages.Add(t);}
- public MainForm(){Text="LighterBot V1.3.18 Trend — PAPER ONLY";Width=1200;Height=800;var top=Bar();top.Controls.Add(new Label(){Text="Backend URL",AutoSize=true});top.Controls.Add(url);top.Controls.Add(Button("Refresh",RefreshStatus));top.Controls.Add(status);top.Controls.Add(pauseRefresh);Controls.Add(tabs);Controls.Add(top);
+ public MainForm(){Text="LighterBot V1.3.18 Trend 268 — PAPER ONLY";Width=1200;Height=800;var top=Bar();top.Controls.Add(new Label(){Text="Backend URL",AutoSize=true});top.Controls.Add(url);top.Controls.Add(Button("Refresh",RefreshStatus));top.Controls.Add(status);top.Controls.Add(pauseRefresh);Controls.Add(tabs);Controls.Add(top);
  var db=Bar();db.Controls.Add(rawDashboard);rawDashboard.CheckedChanged+=(s,e)=>RenderDashboard();Page("Dashboard",dashboard,db);
  var pb=Bar();var bulk=Bar();bulk.Controls.Add(hideInactive);hideInactive.CheckedChanged+=(s,e)=>RenderPaper();bulk.Controls.Add(rawPaper);rawPaper.CheckedChanged+=(s,e)=>RenderPaper();
  var originals=new[]{"profit","always","profit_depth","always_depth","tr_profit","tr_profit_depth","tr_hybrid_profit","tr_hybrid_profit_depth","atr5_profit","atr5_profit_depth","pattern_close_hybrid_depth","all_patterns_breakout_depth","all_patterns_close_depth","all_patterns_close_micro_depth","profitable_patterns_breakout_depth","profitable_patterns_close_depth","tr_profit_defensive_depth","tr_profit_balanced_depth","tr_hybrid_profit_defensive_depth","tr_hybrid_profit_balanced_depth","atr5_profit_defensive_depth","atr5_profit_balanced_depth","all_patterns_breakout_defensive_depth","all_patterns_breakout_balanced_depth","all_patterns_close_defensive_depth","all_patterns_close_balanced_depth","all_patterns_close_micro_defensive_depth","all_patterns_close_micro_balanced_depth","tr_profit_aggressive_depth","tr_hybrid_profit_aggressive_depth","atr5_profit_aggressive_depth","all_patterns_breakout_aggressive_depth","all_patterns_close_aggressive_depth","all_patterns_close_micro_aggressive_depth"};
  var continuousModes=originals.Concat(new[]{"hammer_harami_hybrid_depth","all_patterns_close_sideways_depth","all_patterns_breakout_sideways_depth","profit_transition","profitable_patterns_close_unknown_depth","tr_profit_unknown","tr_profit_unknown_depth","trend_adaptive_patterns_breakout_depth","trend_adaptive_patterns_close_depth","all_patterns_close_aggressive_bullish_depth","profit_transition_long_only","hammer_breakout_depth_long_only","bearish_harami_close_depth_short_only","profitable_patterns_v2_depth","trend_extended","trend_early","trend_early_slip001","trend_extended_long_only","trend_extended_slip001_long_only","trend_extended_slip0025_long_only","trend_extended_short_only","trend_extended_slip001_short_only","trend_extended_slip0025_short_only","trend_early_long_only","trend_early_slip001_long_only","trend_early_slip0025_long_only","trend_early_short_only","trend_early_slip001_short_only","trend_early_slip0025_short_only"}).ToArray();
- var allModes=new[]{"","_3m","_5m","_15m"}.SelectMany(tf=>continuousModes.Select(m=>m+tf)).ToArray();
- directionGroup.Items.AddRange(new object[]{"all","1m","3m","5m","15m","both","long","short","continuous"});directionGroup.SelectedIndex=0;
+ var allModes=new[]{"","_3m","_5m","_15m"}.SelectMany(tf=>continuousModes.Concat(RestoredModes).Select(m=>m+tf)).ToArray();
+ directionGroup.Items.AddRange(new object[]{"all","restored","1m","3m","5m","15m","both","long","short","continuous","usa","usa_long"});directionGroup.SelectedIndex=0;
  availableModes=allModes;bulk.Controls.Add(directionGroup);directionGroup.SelectedIndexChanged+=(s,e)=>{UpdateModeChoices();RenderPaper();};
  async Task BulkAction(string group,string action){
     if(paperControlBusy)return;
