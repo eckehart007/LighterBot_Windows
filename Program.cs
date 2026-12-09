@@ -1,9 +1,10 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using System.Net.Http.Json;
 using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 namespace LighterBot;
 static class Program {
  [STAThread] static void Main(){ApplicationConfiguration.Initialize();Application.Run(new MainForm());}
@@ -13,16 +14,21 @@ class MainForm:Form {
  readonly TextBox url=new(){Text="http://127.0.0.1:8001",Width=260};
  readonly Label status=new(){AutoSize=true,Text="Disconnected"};
  readonly TabControl tabs=new(){Dock=DockStyle.Fill};
- readonly System.Windows.Forms.Timer timer=new(){Interval=2000};
+ readonly System.Windows.Forms.Timer timer=new(){Interval=5000};
  readonly JsonSerializerOptions fmt=new(){WriteIndented=true};
  readonly TextBox dashboard=Output(),paper=Output(),history=Output(),market=Output(),back=Output(),config=Output();
  bool polling=false,paperControlBusy=false;
  readonly CheckBox hideInactive=new(){Text="Hide inactive strategies",Checked=true,AutoSize=true};
- readonly List<(string Mode,string Action,Button Control)> paperButtons=new();
+ readonly ComboBox individualMode=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=470};
+ readonly CheckBox rawDashboard=new(){Text="Full JSON",AutoSize=true};
+ readonly CheckBox rawPaper=new(){Text="Full JSON",AutoSize=true};
+ readonly CheckBox pauseRefresh=new(){Text="Pause auto-refresh",AutoSize=true};
+ string[] availableModes=Array.Empty<string>();
+ string latestStatus="";
  readonly ComboBox directionGroup=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=125};
- static string Direction(string m){if(m.EndsWith("_usa_session"))m=m.Substring(0,m.Length-12);return m.EndsWith("_long_only")?"long":m.EndsWith("_short_only")?"short":"both";}
+ static string Direction(string m){foreach(var tf in new[]{"_3m","_5m","_15m"})if(m.EndsWith(tf))m=m.Substring(0,m.Length-tf.Length);if(m.EndsWith("_usa_session"))m=m.Substring(0,m.Length-12);return m.EndsWith("_long_only")?"long":m.EndsWith("_short_only")?"short":"both";}
  string SelectedGroup=>directionGroup.SelectedItem?.ToString()??"all";
- bool GroupMatches(string m){var g=SelectedGroup;var session=m.EndsWith("_usa_session")?"usa":"continuous";if(g=="all"||g==session)return true;if(g.StartsWith("usa_")||g.StartsWith("continuous_")){var parts=g.Split('_');return session==parts[0]&&Direction(m)==parts[1];}return Direction(m)==g;}
+ bool GroupMatches(string m){var g=SelectedGroup;if(new[]{"1m","3m","5m","15m"}.Contains(g)){var tf=new[]{"3m","5m","15m"}.FirstOrDefault(t=>m.EndsWith("_"+t))??"1m";return tf==g;}var session=m.EndsWith("_usa_session")?"usa":"continuous";if(g=="all"||g==session)return true;if(g.StartsWith("usa_")||g.StartsWith("continuous_")){var parts=g.Split('_');return session==parts[0]&&Direction(m)==parts[1];}return Direction(m)==g;}
  string paperAccounts="[]";
  const int EM_GETFIRSTVISIBLELINE=0x00CE,EM_LINESCROLL=0x00B6;
  [DllImport("user32.dll",CharSet=CharSet.Auto)]
@@ -39,38 +45,80 @@ class MainForm:Form {
         SendMessage(box.Handle,EM_LINESCROLL,IntPtr.Zero,new IntPtr(first-current));
     }
  }
+ void UpdateModeChoices(){
+    string? selected=individualMode.SelectedItem?.ToString();
+    var modes=availableModes.Where(GroupMatches).ToArray();
+    individualMode.BeginUpdate();
+    try{
+       individualMode.Items.Clear();individualMode.Items.AddRange(modes);
+       int index=selected==null?-1:Array.IndexOf(modes,selected);
+       if(modes.Length>0)individualMode.SelectedIndex=index>=0?index:0;
+    }finally{individualMode.EndUpdate();}
+ }
+ static bool VisibleAccount(JsonElement a)=>a.GetProperty("enabled").GetBoolean()
+    ||a.GetProperty("position").ValueKind!=JsonValueKind.Null
+    ||a.GetProperty("pending").ValueKind!=JsonValueKind.Null;
+ static string Field(JsonElement a,string key,string format=""){
+    if(!a.TryGetProperty(key,out var v)||v.ValueKind==JsonValueKind.Null)return "-";
+    if(v.ValueKind==JsonValueKind.Number&&format.Length>0&&v.TryGetDouble(out var n))
+        return n.ToString(format,System.Globalization.CultureInfo.InvariantCulture);
+    return v.ToString();
+ }
+ static string Flag(JsonElement a,string key)=>a.TryGetProperty(key,out var v)&&v.ValueKind!=JsonValueKind.Null?"Y":"-";
  void RenderPaper(){
     using var doc=JsonDocument.Parse(paperAccounts);
-    var accounts=doc.RootElement.EnumerateArray().ToArray();
-    // Stopped strategies with positions or pending orders must remain visible.
-    bool VisibleAccount(JsonElement a)=>a.GetProperty("enabled").GetBoolean()
-        ||a.GetProperty("position").ValueKind!=JsonValueKind.Null
-        ||a.GetProperty("pending").ValueKind!=JsonValueKind.Null;
-    var active=new HashSet<string>(accounts.Where(VisibleAccount).Select(a=>a.GetProperty("mode").GetString()??""));
-    var visible=accounts.Where(a=>GroupMatches(a.GetProperty("mode").GetString()??"")&&(!hideInactive.Checked||VisibleAccount(a))).ToArray();
-    UpdateOutput(paper,JsonSerializer.Serialize(visible,fmt));
-    foreach(var item in paperButtons){
-        // Keep start buttons available so hidden accounts can be started.
-        bool show=GroupMatches(item.Mode)&&(!hideInactive.Checked||active.Contains(item.Mode)||item.Action=="start");
-        item.Control.Visible=show;
+    var visible=doc.RootElement.EnumerateArray().Where(a=>GroupMatches(a.GetProperty("mode").GetString()??"")&&(!hideInactive.Checked||VisibleAccount(a))).ToArray();
+    if(rawPaper.Checked){UpdateOutput(paper,JsonSerializer.Serialize(visible,fmt));return;}
+    var text=new StringBuilder();
+    text.AppendLine($"Accounts shown: {visible.Length} | Group: {SelectedGroup} | Full JSON: checkbox above");
+    text.AppendLine($"{"Mode",-66} {"Run",3} {"Balance",10} {"Equity",10} {"Peak",10} {"DD%",7} {"Trades",6} {"Wins",5} {"PF",7} {"Reject",6} {"Pos",3} {"Pend",4} {"Watch",5} {"Bars",5} {"Risk halt"}");
+    foreach(var a in visible){
+       string m=Field(a,"mode");string run=a.GetProperty("enabled").GetBoolean()?"ON":"OFF";
+       text.AppendLine($"{m,-66} {run,3} {Field(a,"balance","F2"),10} {Field(a,"equity","F2"),10} {Field(a,"peak","F2"),10} {Field(a,"drawdown_pct","F2"),7} {Field(a,"trades"),6} {Field(a,"wins"),5} {Field(a,"profit_factor","F2"),7} {Field(a,"rejected"),6} {Flag(a,"position"),3} {Flag(a,"pending"),4} {Flag(a,"watch"),5} {Field(a,"warmup_bars"),5} {Field(a,"risk_halt")}");
     }
+    UpdateOutput(paper,text.ToString());
+ }
+ void RenderDashboard(){
+    if(latestStatus.Length==0)return;
+    using var doc=JsonDocument.Parse(latestStatus);var root=doc.RootElement;
+    if(rawDashboard.Checked){UpdateOutput(dashboard,JsonSerializer.Serialize(root,fmt));return;}
+    var accounts=root.GetProperty("accounts").EnumerateArray().ToArray();
+    var summary=new{
+       version=root.GetProperty("version"),
+       paper_only=root.GetProperty("paper_only"),
+       usa_session=root.GetProperty("usa_session"),
+       market=root.GetProperty("market"),
+       depth_market=root.GetProperty("depth_market"),
+       market_regime=root.GetProperty("market_regime"),
+       account_count=accounts.Length,
+       active_count=accounts.Count(a=>a.GetProperty("enabled").GetBoolean()),
+       open_positions=accounts.Count(a=>Flag(a,"position")=="Y"),
+       pending_orders=accounts.Count(a=>Flag(a,"pending")=="Y"),
+       completed_paper_trades=accounts.Sum(a=>a.GetProperty("trades").GetInt64()),
+       hint="See Paper Trading for account statistics or enable Full JSON."
+    };
+    UpdateOutput(dashboard,JsonSerializer.Serialize(summary,fmt));
+ }
+ void RenderCurrent(){
+    if(tabs.SelectedTab?.Text=="Dashboard")RenderDashboard();
+    else if(tabs.SelectedTab?.Text=="Paper Trading")RenderPaper();
  }
 
  static TextBox Output()=>new(){Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Both,Dock=DockStyle.Fill,Font=new Font("Consolas",10),WordWrap=false};
  static FlowLayoutPanel Bar()=>new(){Dock=DockStyle.Top,AutoSize=true,WrapContents=true,Padding=new Padding(5)};
  static Button Button(string text,Func<Task> action){var b=new Button(){Text=text,AutoSize=true}; b.Click+=async(s,e)=>{b.Enabled=false;try{await action();}catch(Exception ex){MessageBox.Show(ex.Message,"LighterBot");}finally{b.Enabled=true;}};return b;}
  void Page(string name,TextBox output,FlowLayoutPanel? bar=null){var t=new TabPage(name);t.Controls.Add(output);if(bar!=null)t.Controls.Add(bar);tabs.TabPages.Add(t);}
- public MainForm(){Text="LighterBot V1.3.17 — PAPER ONLY";Width=1200;Height=800;var top=Bar();top.Controls.Add(new Label(){Text="Backend URL",AutoSize=true});top.Controls.Add(url);top.Controls.Add(Button("Refresh",RefreshStatus));top.Controls.Add(status);Controls.Add(tabs);Controls.Add(top);
- Page("Dashboard",dashboard);
- var pb=Bar();pb.AutoScroll=true;pb.AutoSize=false;pb.Height=210;var bulk=Bar();bulk.Controls.Add(hideInactive);hideInactive.CheckedChanged+=(s,e)=>RenderPaper();
+ public MainForm(){Text="LighterBot V1.3.18 Trend — PAPER ONLY";Width=1200;Height=800;var top=Bar();top.Controls.Add(new Label(){Text="Backend URL",AutoSize=true});top.Controls.Add(url);top.Controls.Add(Button("Refresh",RefreshStatus));top.Controls.Add(status);top.Controls.Add(pauseRefresh);Controls.Add(tabs);Controls.Add(top);
+ var db=Bar();db.Controls.Add(rawDashboard);rawDashboard.CheckedChanged+=(s,e)=>RenderDashboard();Page("Dashboard",dashboard,db);
+ var pb=Bar();var bulk=Bar();bulk.Controls.Add(hideInactive);hideInactive.CheckedChanged+=(s,e)=>RenderPaper();bulk.Controls.Add(rawPaper);rawPaper.CheckedChanged+=(s,e)=>RenderPaper();
  var originals=new[]{"profit","always","profit_depth","always_depth","tr_profit","tr_profit_depth","tr_hybrid_profit","tr_hybrid_profit_depth","atr5_profit","atr5_profit_depth","pattern_close_hybrid_depth","all_patterns_breakout_depth","all_patterns_close_depth","all_patterns_close_micro_depth","profitable_patterns_breakout_depth","profitable_patterns_close_depth","tr_profit_defensive_depth","tr_profit_balanced_depth","tr_hybrid_profit_defensive_depth","tr_hybrid_profit_balanced_depth","atr5_profit_defensive_depth","atr5_profit_balanced_depth","all_patterns_breakout_defensive_depth","all_patterns_breakout_balanced_depth","all_patterns_close_defensive_depth","all_patterns_close_balanced_depth","all_patterns_close_micro_defensive_depth","all_patterns_close_micro_balanced_depth","tr_profit_aggressive_depth","tr_hybrid_profit_aggressive_depth","atr5_profit_aggressive_depth","all_patterns_breakout_aggressive_depth","all_patterns_close_aggressive_depth","all_patterns_close_micro_aggressive_depth"};
- var continuousModes=originals.Concat(originals.Select(m=>m+"_long_only")).Concat(originals.Select(m=>m+"_short_only")).ToArray();
- var allModes=continuousModes.Concat(continuousModes.Select(m=>m+"_usa_session")).ToArray();
- directionGroup.Items.AddRange(new object[]{"all","both","long","short","continuous","usa","continuous_both","continuous_long","continuous_short","usa_both","usa_long","usa_short"});directionGroup.SelectedIndex=0;
- bulk.Controls.Add(directionGroup);directionGroup.SelectedIndexChanged+=(s,e)=>RenderPaper();
+ var continuousModes=originals.Concat(new[]{"hammer_harami_hybrid_depth","all_patterns_close_sideways_depth","all_patterns_breakout_sideways_depth","profit_transition","profitable_patterns_close_unknown_depth","tr_profit_unknown","tr_profit_unknown_depth","trend_adaptive_patterns_breakout_depth","trend_adaptive_patterns_close_depth","all_patterns_close_aggressive_bullish_depth","profit_transition_long_only","hammer_breakout_depth_long_only","bearish_harami_close_depth_short_only","profitable_patterns_v2_depth","trend_extended","trend_early","trend_early_slip001","trend_extended_long_only","trend_extended_slip001_long_only","trend_extended_slip0025_long_only","trend_extended_short_only","trend_extended_slip001_short_only","trend_extended_slip0025_short_only","trend_early_long_only","trend_early_slip001_long_only","trend_early_slip0025_long_only","trend_early_short_only","trend_early_slip001_short_only","trend_early_slip0025_short_only"}).ToArray();
+ var allModes=new[]{"","_3m","_5m","_15m"}.SelectMany(tf=>continuousModes.Select(m=>m+tf)).ToArray();
+ directionGroup.Items.AddRange(new object[]{"all","1m","3m","5m","15m","both","long","short","continuous"});directionGroup.SelectedIndex=0;
+ availableModes=allModes;bulk.Controls.Add(directionGroup);directionGroup.SelectedIndexChanged+=(s,e)=>{UpdateModeChoices();RenderPaper();};
  async Task BulkAction(string group,string action){
     if(paperControlBusy)return;
-    if(action=="reset"&&MessageBox.Show($"Reset {group} accounts to initial capital and delete their completed trade history? All selected accounts must be stopped and flat. Audit events remain.","Confirm reset",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+    if(action=="reset"&&MessageBox.Show($"Reset {group} accounts to initial capital and start a new run? Completed trade history is retained. All selected accounts must be stopped and flat. Audit events remain.","Confirm reset",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
     if(action=="close"&&MessageBox.Show($"Stop new entries and request market exits for all open positions in {group}?","Confirm close",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
     paperControlBusy=true;bulk.Enabled=false;pb.Enabled=false;
     try{
@@ -88,14 +136,21 @@ class MainForm:Form {
     var a=action;var caption=char.ToUpper(a[0])+a.Substring(1);
     bulk.Controls.Add(Button(caption+" group",()=>BulkAction(SelectedGroup,a)));
  }
- foreach(var strategyMode in allModes)
- foreach(var act in new[]{"start","stop","close","reset"}){
-    var m=strategyMode;var a=act;
-    var actionButton=Button(m+" "+a,async()=>{if(paperControlBusy)return;if(a=="reset"&&MessageBox.Show("Delete this paper account trade history?","Reset",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;paperControlBusy=true;bulk.Enabled=false;pb.Enabled=false;try{await Call($"/paper/{m}/{a}",new{});await RefreshStatus();}finally{paperControlBusy=false;bulk.Enabled=true;pb.Enabled=true;}});
-    pb.Controls.Add(actionButton);paperButtons.Add((m,a,actionButton));
- }Page("Paper Trading",paper,pb);tabs.TabPages[tabs.TabPages.Count-1].Controls.Add(bulk);RenderPaper();
+ pb.Controls.Add(new Label(){Text="Individual strategy",AutoSize=true});
+ pb.Controls.Add(individualMode);UpdateModeChoices();
+ foreach(var action in new[]{"start","stop","close","reset"}){
+    var a=action;var caption=char.ToUpper(a[0])+a.Substring(1);
+    pb.Controls.Add(Button(caption+" selected",async()=>{
+        if(paperControlBusy||individualMode.SelectedItem is not string m)return;
+        if(a=="reset"&&MessageBox.Show("Start a new paper account run at initial capital? Completed trade history is retained.","Reset",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+        paperControlBusy=true;bulk.Enabled=false;pb.Enabled=false;
+        try{await Call($"/paper/{m}/{a}",new{});await RefreshStatus();}
+        finally{paperControlBusy=false;bulk.Enabled=true;pb.Enabled=true;}
+    }));
+ }
+ Page("Paper Trading",paper,pb);tabs.TabPages[tabs.TabPages.Count-1].Controls.Add(bulk);RenderPaper();
  var bb=Bar();var dataset=new TextBox(){Text="BTCUSD_bitstamp_1min_2025.csv",Width=270};var tf=new NumericUpDown(){Minimum=1,Maximum=60,Value=1};var cost=new NumericUpDown(){DecimalPlaces=5,Increment=.0005m,Maximum=5,Value=.00294m};
- var mode=new ComboBox(){DropDownStyle=ComboBoxStyle.DropDownList,Width=300};mode.Items.AddRange(new object[]{"tr_profit","tr_hybrid_profit","atr5_profit","tr_compare","all_patterns_breakout_depth","all_patterns_close_depth","all_patterns_close_micro_depth","profitable_patterns_breakout_depth","profitable_patterns_close_depth","profitable_patterns_compare","all_patterns_compare","close_tp_compare","ladder_compare","tr_profit_defensive","tr_profit_balanced","tr_hybrid_profit_defensive","tr_hybrid_profit_balanced","atr5_profit_defensive","atr5_profit_balanced","tr_profit_aggressive","tr_hybrid_profit_aggressive","atr5_profit_aggressive","all_patterns_breakout_defensive_depth","all_patterns_breakout_balanced_depth","all_patterns_close_defensive_depth","all_patterns_close_balanced_depth","all_patterns_close_micro_defensive_depth","all_patterns_close_micro_balanced_depth","both","profit","always","off"});foreach(var m in allModes)if(!mode.Items.Contains(m))mode.Items.Add(m);mode.SelectedIndex=0;
+ var mode=new ComboBox(){DropDownStyle=ComboBoxStyle.DropDownList,Width=300};mode.Items.AddRange(new object[]{"tr_profit","tr_hybrid_profit","atr5_profit","tr_compare","all_patterns_breakout_depth","all_patterns_close_depth","all_patterns_close_micro_depth","profitable_patterns_breakout_depth","profitable_patterns_close_depth","profitable_patterns_compare","all_patterns_compare","close_tp_compare","ladder_compare","tr_profit_defensive","tr_profit_balanced","tr_hybrid_profit_defensive","tr_hybrid_profit_balanced","atr5_profit_defensive","atr5_profit_balanced","tr_profit_aggressive","tr_hybrid_profit_aggressive","atr5_profit_aggressive","all_patterns_breakout_defensive_depth","all_patterns_breakout_balanced_depth","all_patterns_close_defensive_depth","all_patterns_close_balanced_depth","all_patterns_close_micro_defensive_depth","all_patterns_close_micro_balanced_depth","both","profit","always","off"});foreach(var m in originals)if(!mode.Items.Contains(m))mode.Items.Add(m);mode.SelectedIndex=0;
  var execution=new ComboBox(){DropDownStyle=ComboBoxStyle.DropDownList,Width=140};execution.Items.AddRange(new object[]{"next_open","ohlc_touch"});execution.SelectedIndex=0;
  var delayed=new CheckBox(){Text="Legacy delayed entry",AutoSize=true};var legacy=new CheckBox(){Text="Legacy fills",AutoSize=true};var entryFilter=new CheckBox(){Text="TR entry filter",Checked=true,AutoSize=true};
  bb.Controls.AddRange(new Control[]{dataset,new Label(){Text="TF (min)",AutoSize=true},tf,new Label(){Text="Total cost %",AutoSize=true},cost,mode,execution,delayed,legacy,entryFilter});
@@ -117,12 +172,12 @@ class MainForm:Form {
  var hb=Bar();hb.Controls.Add(Button("Load trades",async()=>history.Text=await Call("/trades")));hb.Controls.Add(Button("Load rejected",async()=>history.Text=await Call("/rejected?limit=100")));hb.Controls.Add(Button("Load executions",async()=>history.Text=await Call("/executions?limit=100")));Page("Trade History",history,hb);var mb=Bar();mb.Controls.Add(Button("Load market data",async()=>market.Text=await Call("/market")));Page("Market Data",market,mb);
  AddAnalyticsPage("Trading Analytics",allModes,false);
  AddAnalyticsPage("Execution Diagnostics",allModes,true);
- timer.Tick+=async(s,e)=>await RefreshStatus();timer.Start();Shown+=async(s,e)=>await RefreshStatus();FormClosed+=(s,e)=>{timer.Stop();http.Dispose();};}
+ tabs.SelectedIndexChanged+=(s,e)=>RenderCurrent();timer.Tick+=async(s,e)=>{if(!pauseRefresh.Checked)await RefreshStatus();};Shown+=async(s,e)=>{timer.Start();await RefreshStatus();};FormClosed+=(s,e)=>{timer.Stop();http.Dispose();};}
  void AddAnalyticsPage(string title,string[] modes,bool diagnostics){
     var page=new TabPage(title);var bar=Bar();
     ComboBox Select(string[] items,int width){var c=new ComboBox(){DropDownStyle=ComboBoxStyle.DropDownList,Width=width};c.Items.AddRange(items);c.SelectedIndex=0;return c;}
-    var mode=Select(new[]{"all"}.Concat(modes).ToArray(),280);var group=Select(new[]{"all","both","long","short","continuous","usa","continuous_both","continuous_long","continuous_short","usa_both","usa_long","usa_short"},95);var side=Select(new[]{"all","long","short"},90);
-    var interval=Select(new[]{"60","15"},65);var breakdown=Select(new[]{"timeline","hour_of_day","weekday_hour","regime"},135);var tf=Select(new[]{"1m_ma","1m","5m","15m"},85);
+    var mode=Select(new[]{"all"}.Concat(modes).ToArray(),280);var group=Select(new[]{"all","1m","3m","5m","15m","both","long","short","continuous"},95);var side=Select(new[]{"all","long","short"},90);
+    var interval=Select(new[]{"60","15"},65);var breakdown=Select(new[]{"timeline","hour_of_day","weekday_hour","regime","session"},135);var tf=Select(new[]{"1m_ma","3m_ma","5m_ma","15m_ma","1m","3m","5m","15m"},85);
     TimeZoneInfo tz=TimeZoneInfo.FindSystemTimeZoneById("FLE Standard Time");
     var today=TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow,tz).Date;
     var from=new DateTimePicker(){Format=DateTimePickerFormat.Custom,CustomFormat="yyyy-MM-dd",Value=today.AddDays(-1),Width=115};
@@ -164,5 +219,5 @@ class MainForm:Form {
     page.Controls.Add(grid);page.Controls.Add(info);if(!diagnostics)page.Controls.Add(chart);page.Controls.Add(bar);tabs.TabPages.Add(page);
  }
  async Task<string> Call(string path,object? payload=null){var endpoint=url.Text.TrimEnd('/')+path;using var r=payload==null?await http.GetAsync(endpoint):await http.PostAsJsonAsync(endpoint,payload);var text=await r.Content.ReadAsStringAsync();if(!r.IsSuccessStatusCode)throw new Exception($"HTTP {(int)r.StatusCode}: {text}");using var doc=JsonDocument.Parse(text);return JsonSerializer.Serialize(doc.RootElement,fmt);}
- async Task RefreshStatus(){if(polling)return;polling=true;try{var s=await Call("/status");UpdateOutput(dashboard,s);using var d=JsonDocument.Parse(s);paperAccounts=d.RootElement.GetProperty("accounts").GetRawText();RenderPaper();status.Text="Backend connected | PAPER ONLY";}catch(Exception ex){status.Text="Offline: "+ex.Message;}finally{polling=false;}}
+ async Task RefreshStatus(){if(polling)return;polling=true;try{var s=await http.GetStringAsync(url.Text.TrimEnd('/')+"/status");using var d=JsonDocument.Parse(s);paperAccounts=d.RootElement.GetProperty("accounts").GetRawText();latestStatus=s;RenderCurrent();status.Text="Backend connected | PAPER ONLY";}catch(Exception ex){status.Text="Offline: "+ex.Message;}finally{polling=false;}}
 }
