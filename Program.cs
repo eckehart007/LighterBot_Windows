@@ -5,6 +5,8 @@ using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using System.Data;
+using System.Globalization;
 namespace LighterBot;
 static class Program {
  [STAThread] static void Main(){ApplicationConfiguration.Initialize();Application.Run(new MainForm());}
@@ -17,6 +19,60 @@ class MainForm:Form {
  readonly System.Windows.Forms.Timer timer=new(){Interval=5000};
  readonly JsonSerializerOptions fmt=new(){WriteIndented=true};
  readonly TextBox dashboard=Output(),paper=Output(),history=Output(),market=Output(),back=Output(),config=Output();
+ readonly DataGridView mainGrid=new(){Dock=DockStyle.Fill,ReadOnly=true,AllowUserToAddRows=false,AllowUserToDeleteRows=false,AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.DisplayedCells,RowHeadersVisible=false,AutoGenerateColumns=false,SelectionMode=DataGridViewSelectionMode.FullRowSelect,MultiSelect=false};
+ readonly DataTable mainTable=new();
+ readonly DataGridView costGrid=new(){Dock=DockStyle.Fill,ReadOnly=true,AllowUserToAddRows=false,AllowUserToDeleteRows=false,AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.DisplayedCells,RowHeadersVisible=false,AutoGenerateColumns=true};
+ readonly CheckBox costMainOnly=new(){Text="MAIN only",Checked=true,AutoSize=true};
+ static readonly (string Key,string Label,Type Type)[] CostColumns={
+ ("name","Strategy",typeof(string)),("since_ms","Tracking since (local)",typeof(DateTime)),("closed_trades","Measured trades",typeof(int)),("untracked_closed_trades","Unmeasured trades",typeof(int)),("gross_mid_pnl_usdc","Gross PnL",typeof(double)),("spread_usdc","Spread",typeof(double)),("depth_usdc","Depth",typeof(double)),("extra_slippage_usdc","Extra Slip",typeof(double)),("fees_usdc","Fees",typeof(double)),("execution_cost_usdc","Total Cost",typeof(double)),("signal_drift_usdc","Signal Drift",typeof(double)),("gross_signal_pnl_usdc","Signal Gross",typeof(double)),("funding_pnl_usdc","Funding",typeof(double)),("net_pnl_usdc","Net PnL",typeof(double)),("avg_roundtrip_cost_usdc","Avg Cost",typeof(double)),("avg_roundtrip_cost_pct","Avg Cost %",typeof(double)),("open_execution_cost_usdc","Open Cost",typeof(double)),("open_untracked","Open unmeasured",typeof(bool)),("invalid_fills","Invalid fills",typeof(int))};
+ void AddCostsPage(){var page=new TabPage("Trading Costs");var bar=Bar();bar.Controls.Add(costMainOnly);costMainOnly.CheckedChanged+=(s,e)=>RenderCosts();var note=new Label(){Dock=DockStyle.Top,Height=72,Text="USDC | Only fully measured closed trades since V1.3.26. Gross PnL uses fill-time mid prices. Total Cost = Spread + Depth + Extra Slip + Fees. Signal Drift is signed market movement, not pure latency. Funding not modelled. Net already includes costs; no second deduction. Open Cost is incurred cost on measured open positions. — = unavailable."};page.Controls.Add(costGrid);page.Controls.Add(note);page.Controls.Add(bar);tabs.TabPages.Add(page);}
+ void RenderCosts(){using var doc=JsonDocument.Parse(paperAccounts);var table=new DataTable();foreach(var c in CostColumns)table.Columns.Add(c.Key,c.Type);foreach(var a in doc.RootElement.EnumerateArray().Where(a=>!costMainOnly.Checked||(a.TryGetProperty("main_candidate",out var m)&&m.ValueKind==JsonValueKind.True)).OrderBy(a=>a.TryGetProperty("main_rank",out var r)&&r.TryGetInt32(out int rank)?rank:9999)){var row=table.NewRow();row["name"]=Field(a,"display_name");if(a.TryGetProperty("trading_costs",out var c)&&c.ValueKind==JsonValueKind.Object){foreach(var col in CostColumns.Skip(1)){if(!c.TryGetProperty(col.Key,out var v)||v.ValueKind==JsonValueKind.Null)continue;if(col.Type==typeof(double)&&v.ValueKind==JsonValueKind.Number&&v.TryGetDouble(out var d))row[col.Key]=d;else if(col.Type==typeof(int)&&v.ValueKind==JsonValueKind.Number&&v.TryGetInt32(out var i))row[col.Key]=i;else if(col.Type==typeof(bool)&&(v.ValueKind==JsonValueKind.True||v.ValueKind==JsonValueKind.False))row[col.Key]=v.GetBoolean();else if(col.Type==typeof(DateTime)&&v.ValueKind==JsonValueKind.Number&&v.TryGetInt64(out var ms))row[col.Key]=DateTimeOffset.FromUnixTimeMilliseconds(ms).LocalDateTime;}}table.Rows.Add(row);}string? sort=(costGrid.DataSource as DataView)?.Sort;table.DefaultView.Sort=string.IsNullOrEmpty(sort)?"":sort;costGrid.DataSource=table.DefaultView;foreach(var col in CostColumns){var g=costGrid.Columns[col.Key];if(g==null)continue;g.HeaderText=col.Label;g.DefaultCellStyle.NullValue="—";if(col.Type==typeof(double))g.DefaultCellStyle.Format="0.0000";}}
+
+ readonly SplitContainer paperSplit=new(){Dock=DockStyle.Fill,Orientation=Orientation.Horizontal,Height=500,SplitterDistance=230};
+ readonly TableLayoutPanel regimePanel=new(){Dock=DockStyle.Top,AutoSize=true,ColumnCount=5,RowCount=5,Padding=new Padding(5)};
+ readonly Label regimeTime=new(){AutoSize=true,Text="BTC 1h — waiting for history"};
+ readonly Label[,] regimeCells=new Label[3,4];
+ static readonly (string Key,string Title,Type Type)[] MainColumns={
+    ("rank","MAIN",typeof(int)),("name","Strategy",typeof(string)),("tf","TF (min)",typeof(int)),("state","Run",typeof(string)),
+    ("balance","Balance",typeof(double)),("equity","Equity",typeof(double)),("pnl","PnL USDC",typeof(double)),("ret","Total Return %",typeof(double)),("daily","Avg Daily Return %",typeof(double)),("days","Test duration (d)",typeof(double)),
+    ("wr","WR %",typeof(double)),("pf","PF",typeof(double)),("dd","Max DD %",typeof(double)),("min","MIN %",typeof(double)),("peak","Peak %",typeof(double)),("trades","Trades",typeof(int)),("wins","Wins",typeof(int)),("reject","Reject",typeof(int)),("reserve","Reserve",typeof(double)),("trading","Trading capital",typeof(double)),("compound","Compound",typeof(string)),("rolling","Rolling 7D %",typeof(double)),("usa","USA PnL",typeof(double)),("outside","Outside PnL",typeof(double)),("pos","Pos",typeof(string)),("pending","Pending",typeof(string)),("watch","Watch",typeof(string)),("bars","Bars",typeof(int)),("risk","Risk halt",typeof(string)),("vol","Trade volatility %",typeof(double)),("hold","Avg hold min",typeof(double)),("openmin","Open min",typeof(double))};
+ static readonly HashSet<string> SignedColumns=new(){"pnl","ret","daily","min","peak","rolling","usa","outside"};
+ static double? Numeric(JsonElement a,string k)=>a.ValueKind==JsonValueKind.Object&&a.TryGetProperty(k,out var v)&&v.ValueKind==JsonValueKind.Number&&v.TryGetDouble(out double n)&&double.IsFinite(n)?n:null;
+ static object Cell(double? v)=>v.HasValue?(object)v.Value:DBNull.Value;
+ static object CountCell(double? v)=>v.HasValue?(object)(int)v.Value:DBNull.Value;
+ void InitMainGrid(){
+    mainTable.Columns.Add("mode",typeof(string));mainTable.PrimaryKey=new[]{mainTable.Columns["mode"]!};
+    foreach(var spec in MainColumns){mainTable.Columns.Add(spec.Key,spec.Type);var c=new DataGridViewTextBoxColumn(){Name=spec.Key,DataPropertyName=spec.Key,HeaderText=spec.Title,ValueType=spec.Type,SortMode=DataGridViewColumnSortMode.Automatic};c.DefaultCellStyle.NullValue="—";if(spec.Type==typeof(double))c.DefaultCellStyle.Format="0.000";mainGrid.Columns.Add(c);}
+    mainTable.DefaultView.Sort="rank ASC";mainGrid.DataSource=mainTable.DefaultView;mainGrid.Columns["rank"].HeaderCell.SortGlyphDirection=SortOrder.Ascending;
+    mainGrid.CellFormatting+=(sender,e)=>{if(e.RowIndex<0||e.ColumnIndex<0)return;var key=mainGrid.Columns[e.ColumnIndex].Name;if(key=="pf"&&e.Value is double pf&&double.IsPositiveInfinity(pf)){e.Value="∞";e.FormattingApplied=true;return;}if(!SignedColumns.Contains(key))return;double v=e.Value is double d?d:0;e.CellStyle.ForeColor=v>0?Color.DarkGreen:v<0?Color.Firebrick:mainGrid.DefaultCellStyle.ForeColor;e.CellStyle.SelectionForeColor=v>0?Color.PaleGreen:v<0?Color.MistyRose:SystemColors.HighlightText;};
+ }
+ void InitRegime(){
+    regimePanel.Controls.Add(regimeTime,0,0);regimePanel.SetColumnSpan(regimeTime,5);
+    var headers=new[]{"Indicator","Current","MAIN 16 / USA Trend","USA Bollinger","Low Volatility (outside USA)"};for(int c=0;c<5;c++)regimePanel.Controls.Add(new Label(){Text=headers[c],AutoSize=true,Margin=new Padding(5,2,18,2)},c,1);
+    var names=new[]{"ATR14 %","CHOP14","ER14"};var trend=new[]{"≥ 0.90%","≤ 60","≥ 0.20"};var range=new[]{"0.90–1.40%","≥ 50","< 0.20"};var low=new[]{"0.60–<0.90%","≤ 50","≥ 0.20"};
+    for(int r=0;r<3;r++){regimePanel.Controls.Add(new Label(){Text=names[r],AutoSize=true},0,r+2);for(int c=0;c<4;c++){var l=new Label(){Text=c==0?"—":c==1?trend[r]:c==2?range[r]:low[r],AutoSize=true,Margin=new Padding(5,2,18,2)};regimeCells[r,c]=l;regimePanel.Controls.Add(l,c+1,r+2);}}
+ }
+ void RenderRegime(JsonElement root){
+    JsonElement h=root.ValueKind==JsonValueKind.Object&&root.TryGetProperty("hourly_regime",out var hr)?hr:default;bool ready=h.ValueKind==JsonValueKind.Object&&h.TryGetProperty("ready",out var rd)&&rd.ValueKind==JsonValueKind.True;
+    regimeTime.Text=ready&&Numeric(h,"end_ms") is double ts?"BTC 1h | closed: "+DateTimeOffset.FromUnixTimeMilliseconds((long)ts).ToLocalTime().ToString("yyyy-MM-dd HH:mm zzz"):"BTC 1h | waiting for current closed hour";
+    var values=new[]{Numeric(h,"atr14_pct"),Numeric(h,"chop14"),Numeric(h,"er14")};
+    for(int r=0;r<3;r++){double? x=ready?values[r]:null;regimeCells[r,0].Text=x.HasValue?x.Value.ToString(r==1?"F2":"F3",CultureInfo.InvariantCulture)+(r==0?"%":""):"—";bool trend=r==0?x>=.9:r==1?x<=60:x>=.2;bool range=r==0?x>=.9&&x<=1.4:r==1?x>=50:x<.2;regimeCells[r,1].ForeColor=!x.HasValue?SystemColors.ControlText:trend?Color.DarkGreen:Color.Firebrick;regimeCells[r,2].ForeColor=!x.HasValue?SystemColors.ControlText:range?Color.DarkGreen:Color.Firebrick;bool low=r==0?x>=.6&&x<.9:r==1?x<=50:x>=.2;regimeCells[r,3].ForeColor=!x.HasValue?SystemColors.ControlText:low?Color.DarkGreen:Color.Firebrick;}
+ }
+ void RefreshMainGrid(JsonElement[] mains,Func<JsonElement,string,double> reportNumber,Func<JsonElement,double> openMinutes){
+    var ids=new HashSet<string>();
+    foreach(var a in mains){string id=Field(a,"mode");ids.Add(id);var row=mainTable.Rows.Find(id);bool fresh=row==null;row??=mainTable.NewRow();row.BeginEdit();row["mode"]=id;
+       void Set(string key,double? val)=>row[key]=Cell(val.HasValue&&double.IsFinite(val.Value)?val:null);
+       void Int(string key,string source)=>row[key]=CountCell(Numeric(a,source));
+       Int("rank","main_rank");row["name"]=Choice(id).Name;Int("tf","timeframe");row["state"]=a.GetProperty("enabled").GetBoolean()?"ON":"OFF";
+       Set("balance",Numeric(a,"balance"));Set("equity",Numeric(a,"equity"));double? eq=Numeric(a,"equity"),baseEq=Numeric(a,"initial_equity");double? pnl=Numeric(a,"total_pnl")??(baseEq>0?eq-baseEq:null);double? ret=Numeric(a,"total_return_pct")??(baseEq>0?100*pnl/baseEq:null);
+       double? days=Numeric(a,"test_duration_days");if(!days.HasValue&&Numeric(a,"run_started_ms") is double start&&start>0)days=Math.Max(0,(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()-start)/86400000);Set("pnl",pnl);Set("ret",ret);Set("days",days);Set("daily",days>=1?Numeric(a,"avg_daily_return_pct")??ret/days:null);
+       double? trades=Numeric(a,"trades"),wins=Numeric(a,"wins");Set("wr",trades>0?100*wins/trades:null);double? pf=Numeric(a,"profit_factor");if(!pf.HasValue&&Numeric(a,"gp")>0&&Numeric(a,"gl")==0)row["pf"]=double.PositiveInfinity;else Set("pf",pf);
+       Set("dd",Numeric(a,"drawdown_pct"));Set("min",Numeric(a,"min_pct"));Set("peak",Numeric(a,"peak_pct"));Int("trades","trades");Int("wins","wins");Int("reject","rejected");Set("reserve",Numeric(a,"profit_reserve"));Set("trading",Numeric(a,"trading_capital"));row["compound"]=Field(a,"compound_mode");Set("rolling",Numeric(a,"rolling7_return_pct"));
+       var ss=a.TryGetProperty("session_stats",out var ses)?ses:default;Set("usa",ss.ValueKind==JsonValueKind.Object&&ss.TryGetProperty("usa",out var u)?Numeric(u,"pnl"):null);Set("outside",ss.ValueKind==JsonValueKind.Object&&ss.TryGetProperty("outside",out var o)?Numeric(o,"pnl"):null);
+       row["pos"]=Flag(a,"position");row["pending"]=Flag(a,"pending");row["watch"]=Flag(a,"watch");Int("bars","warmup_bars");row["risk"]=Field(a,"risk_halt");Set("vol",reportNumber(a,"trade_volatility_pct"));Set("hold",reportNumber(a,"avg_hold_min"));Set("openmin",openMinutes(a));row.EndEdit();if(fresh)mainTable.Rows.Add(row);
+    }
+    foreach(DataRow row in mainTable.Rows.Cast<DataRow>().ToArray())if(!ids.Contains((string)row["mode"]))mainTable.Rows.Remove(row);
+ }
  bool polling=false,paperControlBusy=false;
  readonly CheckBox rolling7=new(){Text="Rolling 7D (unchecked = Weekly)",Checked=true,AutoSize=true};
  readonly Label compoundStatus=new(){Text="Selected account: —",AutoSize=true};
@@ -112,6 +168,7 @@ class MainForm:Form {
     bool IsMain(JsonElement a)=>a.TryGetProperty("main_candidate",out var v)&&v.ValueKind==JsonValueKind.True;
     var mains=all.Where(IsMain).OrderBy(a=>a.GetProperty("main_rank").GetInt32()).ToArray();
     var visible=all.Where(a=>!IsMain(a)&&GroupMatches(a.GetProperty("mode").GetString()??"")&&(!hideInactive.Checked||VisibleAccount(a))).ToArray();
+    paperSplit.Panel1Collapsed=rawPaper.Checked;
     if(rawPaper.Checked){UpdateOutput(paper,JsonSerializer.Serialize(mains.Concat(visible),fmt));return;}
     double Number(JsonElement a,string k)=>a.TryGetProperty(k,out var v)&&v.ValueKind==JsonValueKind.Number?v.GetDouble():double.NaN;
     using var stats=JsonDocument.Parse(paperStats);
@@ -132,8 +189,7 @@ class MainForm:Form {
        string m=(IsMain(a)?Field(a,"main_rank")+". ":"")+Choice(Field(a,"mode")).Name;string run=a.GetProperty("enabled").GetBoolean()?"ON":"OFF";
        text.AppendLine($"{m,-105} {run,3} {Field(a,"balance","F2"),10} {Field(a,"equity","F2"),10} {F(100*(Number(a,"equity")/Number(a,"initial_equity")-1)),9} {Field(a,"min_pct","F2"),9} {Field(a,"peak_pct","F2"),9} {Field(a,"drawdown_pct","F2"),7} {F(Wr(a)),7} {Field(a,"profit_reserve","F2"),9} {F(ReportNumber(a,"trade_volatility_pct")),8} {F(ReportNumber(a,"avg_hold_min")),8} {F(OpenMinutes(a)),9} {Field(a,"trades"),6} {Field(a,"wins"),5} {Field(a,"profit_factor","F2"),7} {Field(a,"rejected"),6} {Flag(a,"position"),3} {Flag(a,"pending"),4} {Flag(a,"watch"),5} {Field(a,"warmup_bars"),5} {Field(a,"risk_halt")}");
     }
-    text.AppendLine("MAIN Candidates (fixed order; independent of filters and sorting)");Header();
-    foreach(var a in mains){AccountRow(a);text.AppendLine($"    Compound: {Field(a,"compound_mode")} | Trading {Field(a,"trading_capital","F2")} | Reserve {Field(a,"profit_reserve","F2")} | Rolling avg {Field(a,"rolling7_return_pct","F3")}%");if(a.TryGetProperty("session_stats",out var ss)){var u=ss.GetProperty("usa");var o=ss.GetProperty("outside");text.AppendLine($"    USA: {Field(u,"pnl","F2")} USDC / {Field(u,"trades")} trades | Outside USA: {Field(o,"pnl","F2")} USDC / {Field(o,"trades")} trades");}}
+    RefreshMainGrid(mains,ReportNumber,OpenMinutes);
     text.AppendLine();text.AppendLine("Other Strategies");Header();foreach(var a in visible)AccountRow(a);
     UpdateOutput(paper,text.ToString());
  }
@@ -162,13 +218,14 @@ class MainForm:Form {
  void RenderCurrent(){
     if(tabs.SelectedTab?.Text=="Dashboard")RenderDashboard();
     else if(tabs.SelectedTab?.Text=="Paper Trading")RenderPaper();
+    else if(tabs.SelectedTab?.Text=="Trading Costs")RenderCosts();
  }
 
  static TextBox Output()=>new(){Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Both,Dock=DockStyle.Fill,Font=new Font("Consolas",10),WordWrap=false};
  static FlowLayoutPanel Bar()=>new(){Dock=DockStyle.Top,AutoSize=true,WrapContents=true,Padding=new Padding(5)};
  static Button Button(string text,Func<Task> action){var b=new Button(){Text=text,AutoSize=true}; b.Click+=async(s,e)=>{b.Enabled=false;try{await action();}catch(Exception ex){MessageBox.Show(ex.Message,"LighterBot");}finally{b.Enabled=true;}};return b;}
  void Page(string name,TextBox output,FlowLayoutPanel? bar=null){var t=new TabPage(name);t.Controls.Add(output);if(bar!=null)t.Controls.Add(bar);tabs.TabPages.Add(t);}
- public MainForm(){Text="LighterBot V1.3.22 MAIN + Compound — PAPER ONLY";Width=1200;Height=800;var top=Bar();top.Controls.Add(new Label(){Text="Backend URL",AutoSize=true});top.Controls.Add(url);top.Controls.Add(Button("Refresh",RefreshStatus));top.Controls.Add(status);top.Controls.Add(pauseRefresh);Controls.Add(tabs);Controls.Add(top);
+ public MainForm(){Text="LighterBot V1.3.26 Trading Costs — PAPER ONLY";Width=1200;Height=800;var top=Bar();top.Controls.Add(new Label(){Text="Backend URL",AutoSize=true});top.Controls.Add(url);top.Controls.Add(Button("Refresh",RefreshStatus));top.Controls.Add(status);top.Controls.Add(pauseRefresh);InitMainGrid();InitRegime();Controls.Add(tabs);Controls.Add(regimePanel);Controls.Add(top);
  var db=Bar();db.Controls.Add(rawDashboard);rawDashboard.CheckedChanged+=(s,e)=>RenderDashboard();Page("Dashboard",dashboard,db);
  var pb=Bar();var bulk=Bar();bulk.Controls.Add(hideInactive);hideInactive.CheckedChanged+=(s,e)=>RenderPaper();bulk.Controls.Add(rawPaper);rawPaper.CheckedChanged+=(s,e)=>RenderPaper();
  var originals=new[]{"profit","always","profit_depth","always_depth","tr_profit","tr_profit_depth","tr_hybrid_profit","tr_hybrid_profit_depth","atr5_profit","atr5_profit_depth","pattern_close_hybrid_depth","all_patterns_breakout_depth","all_patterns_close_depth","all_patterns_close_micro_depth","profitable_patterns_breakout_depth","profitable_patterns_close_depth","tr_profit_defensive_depth","tr_profit_balanced_depth","tr_hybrid_profit_defensive_depth","tr_hybrid_profit_balanced_depth","atr5_profit_defensive_depth","atr5_profit_balanced_depth","all_patterns_breakout_defensive_depth","all_patterns_breakout_balanced_depth","all_patterns_close_defensive_depth","all_patterns_close_balanced_depth","all_patterns_close_micro_defensive_depth","all_patterns_close_micro_balanced_depth","tr_profit_aggressive_depth","tr_hybrid_profit_aggressive_depth","atr5_profit_aggressive_depth","all_patterns_breakout_aggressive_depth","all_patterns_close_aggressive_depth","all_patterns_close_micro_aggressive_depth"};
@@ -209,7 +266,7 @@ class MainForm:Form {
         finally{paperControlBusy=false;bulk.Enabled=true;pb.Enabled=true;}
     }));
  }
- paperSort.Items.AddRange(new[]{"Return %","MIN %","Tipp %","Max DD %","WR %","Reserve","Volatility %","Avg hold min","Open min"});paperSort.SelectedIndex=0;paperSort.SelectedIndexChanged+=(s,e)=>RenderPaper();pb.Controls.Add(paperSort);pb.Controls.Add(Button("Load statistics",async()=>{paperStats=await Call("/dashboard/stats?period=all");RenderPaper();}));Page("Paper Trading",paper,pb);tabs.TabPages[tabs.TabPages.Count-1].Controls.Add(bulk);
+ paperSort.Items.AddRange(new[]{"Return %","MIN %","Tipp %","Max DD %","WR %","Reserve","Volatility %","Avg hold min","Open min"});paperSort.SelectedIndex=0;paperSort.SelectedIndexChanged+=(s,e)=>RenderPaper();pb.Controls.Add(paperSort);pb.Controls.Add(Button("Load statistics",async()=>{paperStats=await Call("/dashboard/stats?period=all");RenderPaper();}));var paperPage=new TabPage("Paper Trading");var mainLabel=new Label(){Text="MAIN Candidates | Total Return incl. initial reserve; Avg Daily = total / elapsed days (min. 24h)",Dock=DockStyle.Top,Height=24};paperSplit.Panel1.Controls.Add(mainGrid);paperSplit.Panel1.Controls.Add(mainLabel);paperSplit.Panel2.Controls.Add(paper);paperPage.Controls.Add(paperSplit);paperPage.Controls.Add(pb);paperPage.Controls.Add(bulk);tabs.TabPages.Add(paperPage);
  var compoundBar=Bar();compoundBar.Controls.Add(rolling7);compoundBar.Controls.Add(Button("Apply selected MAIN",()=>ApplyCompound(false)));compoundBar.Controls.Add(Button("Apply all MAIN",()=>ApplyCompound(true)));compoundBar.Controls.Add(compoundStatus);tabs.TabPages[tabs.TabPages.Count-1].Controls.Add(compoundBar);RenderPaper();
  var bb=Bar();var dataset=new TextBox(){Text="BTCUSD_bitstamp_1min_2025.csv",Width=270};var tf=new NumericUpDown(){Minimum=1,Maximum=60,Value=1};var cost=new NumericUpDown(){DecimalPlaces=5,Increment=.0005m,Maximum=5,Value=.00294m};
  var mode=new ComboBox(){DropDownStyle=ComboBoxStyle.DropDownList,Width=300};mode.Items.AddRange(new object[]{"tr_profit","tr_hybrid_profit","atr5_profit","tr_compare","all_patterns_breakout_depth","all_patterns_close_depth","all_patterns_close_micro_depth","profitable_patterns_breakout_depth","profitable_patterns_close_depth","profitable_patterns_compare","all_patterns_compare","close_tp_compare","ladder_compare","tr_profit_defensive","tr_profit_balanced","tr_hybrid_profit_defensive","tr_hybrid_profit_balanced","atr5_profit_defensive","atr5_profit_balanced","tr_profit_aggressive","tr_hybrid_profit_aggressive","atr5_profit_aggressive","all_patterns_breakout_defensive_depth","all_patterns_breakout_balanced_depth","all_patterns_close_defensive_depth","all_patterns_close_balanced_depth","all_patterns_close_micro_defensive_depth","all_patterns_close_micro_balanced_depth","both","profit","always","off"});foreach(var m in originals)if(!mode.Items.Contains(m))mode.Items.Add(m);mode.SelectedIndex=0;
@@ -232,6 +289,7 @@ class MainForm:Form {
  }));Page("Backtest",back,bb);
  config.ReadOnly=false;var cb=Bar();cb.Controls.Add(Button("Load settings",async()=>config.Text=await Call("/settings")));cb.Controls.Add(Button("Apply JSON",async()=>{using var d=JsonDocument.Parse(config.Text);config.Text=await Call("/settings",d.RootElement.Clone());}));Page("Strategy Settings",config,cb);
  var hb=Bar();hb.Controls.Add(Button("Load trades",async()=>history.Text=await Call("/trades")));hb.Controls.Add(Button("Load rejected",async()=>history.Text=await Call("/rejected?limit=100")));hb.Controls.Add(Button("Load executions",async()=>history.Text=await Call("/executions?limit=100")));Page("Trade History",history,hb);var mb=Bar();mb.Controls.Add(Button("Load market data",async()=>market.Text=await Call("/market")));Page("Market Data",market,mb);
+ AddCostsPage();
  AddAnalyticsPage("Trading Analytics",allModes,false);
  AddAnalyticsPage("Execution Diagnostics",allModes,true);
  tabs.SelectedIndexChanged+=(s,e)=>RenderCurrent();timer.Tick+=async(s,e)=>{if(!pauseRefresh.Checked)await RefreshStatus();};Shown+=async(s,e)=>{timer.Start();await RefreshStatus();};FormClosed+=(s,e)=>{timer.Stop();http.Dispose();};}
@@ -281,5 +339,5 @@ class MainForm:Form {
     page.Controls.Add(grid);page.Controls.Add(info);if(!diagnostics)page.Controls.Add(chart);page.Controls.Add(bar);tabs.TabPages.Add(page);
  }
  async Task<string> Call(string path,object? payload=null){var endpoint=url.Text.TrimEnd('/')+path;using var r=payload==null?await http.GetAsync(endpoint):await http.PostAsJsonAsync(endpoint,payload);var text=await r.Content.ReadAsStringAsync();if(!r.IsSuccessStatusCode)throw new Exception($"HTTP {(int)r.StatusCode}: {text}");using var doc=JsonDocument.Parse(text);return JsonSerializer.Serialize(doc.RootElement,fmt);}
- async Task RefreshStatus(){if(polling)return;polling=true;try{var s=await http.GetStringAsync(url.Text.TrimEnd('/')+"/status");using var d=JsonDocument.Parse(s);var accounts=d.RootElement.GetProperty("accounts");paperAccounts=accounts.GetRawText();RefreshModeInfo(accounts);ShowCompoundStatus();latestStatus=s;RenderCurrent();status.Text="Backend connected | PAPER ONLY";}catch(Exception ex){status.Text="Offline: "+ex.Message;}finally{polling=false;}}
+ async Task RefreshStatus(){if(polling)return;polling=true;try{var s=await http.GetStringAsync(url.Text.TrimEnd('/')+"/status");using var d=JsonDocument.Parse(s);var accounts=d.RootElement.GetProperty("accounts");paperAccounts=accounts.GetRawText();RefreshModeInfo(accounts);ShowCompoundStatus();latestStatus=s;RenderRegime(d.RootElement);RenderCurrent();status.Text="Backend connected | PAPER ONLY";}catch(Exception ex){RenderRegime(default);status.Text="Offline: "+ex.Message;}finally{polling=false;}}
 }
